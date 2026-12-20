@@ -1,0 +1,332 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Read ROM · Honda Flash Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf0f3;color:#111827;font:15px system-ui,sans-serif}.shell{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}.side{background:#fff;border-right:1px solid #dce2e8;padding:22px 16px}.brand{display:block;font-size:19px;font-weight:750;margin-bottom:20px}.side a{display:block;color:#344154;text-decoration:none;padding:11px;border-radius:8px;margin:3px 0}.side a[aria-current]{background:#fce9e9;color:#c10c15;font-weight:700}header{background:#fff;border-bottom:1px solid #dce2e8;padding:17px 24px;display:flex;justify-content:space-between;gap:12px;align-items:center}h1{font-size:19px;margin:0}h2{font-size:16px;margin:0 0 12px}.content{padding:22px;display:grid;gap:16px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel{background:#fff;border:1px solid #e0e5ea;border-radius:12px;padding:19px;box-shadow:0 2px 6px #18213014}label{display:block;margin:10px 0}button,input,select{font:inherit}input[type=password],input[type=file]{display:block;width:100%;margin-top:6px;padding:9px;border:1px solid #cfd7e0;border-radius:8px}button{background:#fff;color:#111827;border:1px solid #cfd7e0;border-radius:8px;padding:9px 13px;cursor:pointer}button:disabled{background:#f4f6f8;color:#697586;cursor:default}.primary{background:#d90d18;color:#fff;border-color:#d90d18}.actions,.steps{display:flex;flex-wrap:wrap;gap:9px;margin-top:10px}.steps span{flex:1;min-width:110px;text-align:center;background:#f4f6f8;border:1px solid #dde3ea;border-radius:8px;padding:8px}.steps .active{background:#e3f5e9;color:#116033}.muted{font-size:13px;color:#526070}progress{width:100%;accent-color:#d90d18}#status{margin:8px 0 0}#size,#stock-library{margin-top:6px;padding:8px;width:100%;border:1px solid #cfd7e0;border-radius:8px;background:#fff}@media(max-width:760px){.shell{display:block}.side{padding:10px 16px}.brand{margin:0}.side nav{display:flex}.content{padding:12px}.pair{grid-template-columns:1fr}header{padding:12px 16px}}
+</style>
+<div class="shell"><aside class="side"><strong class="brand">Honda Flash Studio</strong><nav><a href="./">ภาพรวม</a><a href="./read-rom" aria-current="page">Read &amp; Backup</a></nav></aside>
+<main><header><h1>Read &amp; Backup</h1><span id="connection" class="muted">● ยังไม่ได้เชื่อมต่อ</span></header><div class="content">
+<section class="panel"><h2>Security Access</h2><label>รหัสยืนยันสิทธิ์ ECU <input id="code" type="password" value="HelloHowAreYou" autocomplete="off" placeholder="ASCII 14 ตัว หรือ Hex 28 หลัก"></label><p class="muted">ใช้ FTDI K-Line ผ่าน Chrome หรือ Edge บน Windows ปิด James Tuner ก่อนเลือกพอร์ต</p><div class="steps" aria-label="ขั้นตอน"><span id="stage1">1 · เลือกพอร์ต</span><span id="stage2">2 · ปิดกุญแจ</span><span id="stage3">3 · เปิดกุญแจ</span><span id="stage4">4 · ยืนยันสิทธิ์</span><span id="stage5">5 · อ่านข้อมูล</span></div></section>
+<div class="pair"><section class="panel"><h2>อ่านและสำรอง</h2><label>ขนาด ROM <select id="size"><option value="32">อ่าน ROM 32 KB</option><option value="48">อ่าน ROM 48 KB</option><option value="64">สร้างไฟล์ 64 KB จาก ROM และสต็อก</option><option value="56">อ่าน ROM 56 KB</option><option value="96">อ่าน ROM 96 KB</option><option value="128">อ่าน ROM 128 KB</option><option value="256">อ่าน ROM 256 KB · Shindengen</option><option value="384">อ่าน ROM 384 KB · Shindengen</option><option value="1024">อ่าน ROM 1 MB (1024 KB)</option></select></label><div id="stock-panel" hidden><label>ไฟล์สต็อก 64 KB ที่ตรงกับรหัส ECU <select id="stock-library"><option value="">— เลือกจากคลัง —</option></select></label><small id="stock-library-status" class="muted" role="status"></small><label>หรือเลือกไฟล์จากเครื่อง <input id="stock" type="file" accept=".bin"></label><label><input id="stock-match" type="checkbox"> ยืนยันว่าไฟล์สต็อกตรงรหัส ECU</label></div><div class="actions"><button id="start" class="primary">เลือกพอร์ตและอ่าน ROM</button><button id="stop" disabled>หยุด</button><button id="save" disabled>ดาวน์โหลด BIN</button></div></section>
+<section class="panel"><h2>EEPROM</h2><p class="muted">อ่าน เขียน และฟอร์แมต EEPROM ผ่าน James Tuner บน PC</p></section></div>
+<section class="panel"><h2>สถานะ</h2><progress id="bar" max="1" value="0" aria-label="ความคืบหน้า"></progress><p id="status" role="status">รอเริ่มงาน</p><button type="button" class="primary" id="ignition-confirm" hidden></button></section>
+</div></main></div>
+<script>
+'use strict';
+// ROM read map. 32/48/56 KB = small Keihin (16-bit addr in bank 0).
+// 96/128/256/384 KB and 1 MB use the 0x82 read command extended to a 3-byte
+// address (bank:offset, 64 KB banks). `start` is each ECU's flash base.
+// Response layout per frame: 9 echo + 4 header + N data + 1 cs.
+const READ_MAP = {
+  32:   { total: 32768,   start: 0x8000,   big: false },  // Keihin, mapped 0x8000-0xFFFF
+  48:   { total: 49152,   start: 0x4000,   big: false },  // Keihin, mapped 0x4000-0xFFFF
+  56:   { total: 57344,   start: 0x2000,   big: false },  // Keihin, mapped 0x2000-0xFFFF
+  96:   { total: 98304,   start: 0x8000,   big: true  },  // Keihin 96K, mapped 0x8000-0x1FFFF
+  128:  { total: 131072,  start: 0xE0000,  big: true  },  // Keihin 128K, mapped 0xE0000-0xFFFFF
+  256:  { total: 262144,  start: 0x00000,  big: true  },  // Shindengen ecuType 4
+  384:  { total: 393216,  start: 0x00000,  big: true  },  // Shindengen ecuType 5
+  1024: { total: 1048576, start: 0x00000,  big: true  }   // Keihin 1M (full image from 0x0)
+};
+// Build an 0x82 read request for `want` bytes at absolute address `addr`
+// (bank = addr>>16, 16-bit offset in-bank). Appends the checksum.
+function readReq(addr, want) {
+  const bank = (addr >> 16) & 0xFF, off16 = addr & 0xFFFF;
+  const r = [130, 130, bank, 9, 0, off16 & 255, (off16 >> 8) & 255, want];
+  r.push((-r.reduce((s, b) => s + b, 0)) & 255);
+  return r;
+}
+async function readRom({size, exchange, signal, progress, log}) {
+  const cfg = READ_MAP[size];
+  if (!cfg) throw new Error('Select 32 or 48 KB');
+  const total = cfg.total, out = new Uint8Array(total);
+  // Small ECUs keep the proven 12-byte frame. Big (Shindengen) ECUs probe for
+  // the largest block the ECU honours (faster), falling back to 12 if not.
+  let blk = 12;
+  if (cfg.big) {
+    for (const n of [240, 128, 64, 12]) {
+      signal.throwIfAborted();
+      const want = Math.min(n, 0x10000 - (cfg.start & 0xFFFF));
+      const req = readReq(cfg.start, want);
+      const data = await exchange(req);
+      if (data.length === 14 + want && req.every((b, i) => b === data[i])) {
+        blk = n; out.set(data.slice(13, 13 + want), 0);
+        if (log) log('บล็อกอ่าน ' + n + ' ไบต์/เฟรม');
+        break;
+      }
+    }
+  }
+  let offset = 0;
+  // if the big-probe already filled the first block, skip past it
+  if (cfg.big && blk > 12) offset = Math.min(blk, 0x10000 - (cfg.start & 0xFFFF));
+  while (offset < total) {
+    signal.throwIfAborted();
+    const addr = cfg.start + offset;
+    const off16 = addr & 0xFFFF;
+    // never let one frame cross a 64 KB bank boundary
+    const want = Math.min(blk, total - offset, 0x10000 - off16);
+    const request = readReq(addr, want);
+    let payload;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      signal.throwIfAborted();
+      const data = await exchange(request);
+      signal.throwIfAborted();
+      if (data.length === 14 + want && request.every((byte, i) => byte === data[i])) {
+        payload = data.slice(13, 13 + want);
+        break;
+      }
+    }
+    if (!payload) throw new Error('อ่านไม่ครบที่ตำแหน่ง 0x' + addr.toString(16).toUpperCase());
+    const count = Math.min(want, total - offset);
+    out.set(payload.subarray(0, count), offset);
+    progress(offset + count, total);
+    offset += count;
+  }
+  return out;
+}
+
+const byId = id => document.getElementById(id);
+const stage = n => {
+  [1,2,3,4,5].forEach(i => byId('stage'+i).classList.toggle('active', i === n));
+  byId('connection').textContent = n >= 2 ? '● เปิดพอร์ตแล้ว' : '● ยังไม่ได้เชื่อมต่อ';
+};
+const start = byId('start'), stop = byId('stop'), save = byId('save');
+const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
+const checksum = bytes => (-bytes.reduce((sum,byte)=>sum+byte,0)) & 255;
+const sizeInput = byId('size'), stock = byId('stock'), match = byId('stock-match');
+function merge64(read, original) {
+  if (read.length !== 32768 || original.length !== 65536) throw Error('ขนาดข้อมูล 64 KB ไม่ถูกต้อง');
+  const output = original.slice();
+  output.set(read, 0);
+  return output;
+}
+function clearResult() { result = null; save.disabled = true; }
+sizeInput.onchange = () => { clearResult(); byId('stock-panel').hidden = sizeInput.value !== '64'; match.checked = false; };
+const library = byId('stock-library');
+const libraryStatus = byId('stock-library-status');
+const stockFiles = new Set();
+let stockAccess;
+async function fillStockList() {
+  const response = await fetch('./assets/bins/manifest.json', {cache:'no-cache'});
+  if (!response.ok) throw Error('โหลดรายการสต็อกไม่ได้');
+  for (const entry of await response.json()) {
+    if (entry.size !== 65536 || typeof entry.file !== 'string' || !/^[\w.-]+\.bin$/i.test(entry.file) || stockFiles.has(entry.file)) continue;
+    stockFiles.add(entry.file);
+    const option = document.createElement('option');
+    option.value = entry.file;
+    option.textContent = entry.file;
+    library.append(option);
+  }
+  libraryStatus.textContent = 'ใช้สิทธิ์บัญชีเดิมของ Honda Flash Studio';
+}
+fillStockList().catch(() => { libraryStatus.textContent = 'โหลดคลังไม่ได้ คุณยังเลือกไฟล์จากเครื่องได้'; });
+function loadStockAccess() {
+  if (!stockAccess) {
+    const version = Date.now();
+    stockAccess = (async () => {
+      for (const name of ['license','account','assets']) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = './js/' + name + '.js?rom=' + version;
+          script.onload = resolve;
+          script.onerror = () => reject(Error('โหลดระบบสิทธิ์ไฟล์สต็อกไม่ได้'));
+          document.head.append(script);
+        });
+      }
+      await window.HFAccount.refresh();
+    })().catch(error => { stockAccess = null; throw error; });
+  }
+  return stockAccess;
+}
+stock.onchange = () => { clearResult(); match.checked = false; if (stock.files.length) library.value = ''; };
+library.onchange = () => { clearResult(); match.checked = false; if (library.value) stock.value = ''; };
+match.onchange = clearResult;
+let controller, result;
+stop.onclick = () => controller?.abort();
+function waitForIgnition(step, message, label, signal) {
+  signal.throwIfAborted();
+  stage(step);
+  byId('status').textContent = message;
+  const button = byId('ignition-confirm');
+  button.textContent = label;
+  button.hidden = false;
+  button.focus();
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      button.hidden = true;
+      button.onclick = null;
+      signal.removeEventListener('abort', cancel);
+      if (error) reject(error); else resolve();
+    };
+    const cancel = () => finish(signal.reason);
+    signal.addEventListener('abort', cancel, {once:true});
+    button.onclick = () => finish();
+  });
+}
+function downloadResult() {
+  if (!result) return;
+  const url = URL.createObjectURL(new Blob([result],{type:'application/octet-stream'}));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'ecu-rom-' + (result.length === 65536 ? '64k-merged.bin' : result.length/1024 + 'k.bin');
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+save.onclick = downloadResult;
+start.onclick = async () => {
+  const status = byId('status'), input = byId('code'), bar = byId('bar');
+  clearResult();
+  const size = Number(sizeInput.value);
+  const source = size === 64 ? stock.files[0] : null;
+  const stockName = size === 64 && stockFiles.has(library.value) ? library.value : '';
+  if (size === 64 && ((!stockName && (!source || source.size !== 65536)) || !match.checked)) {
+    status.textContent = 'เลือกไฟล์สต็อกขนาด 65,536 ไบต์และยืนยันว่าตรงรหัส ECU';
+    return;
+  }
+  const key = input.value.trim();
+  const secret = /^[0-9a-f]{28}$/i.test(key) ? key.match(/../g).map(s=>parseInt(s,16)) :
+    /^[\x20-\x7e]{14}$/.test(key) ? Array.from(key,c=>c.charCodeAt(0)) : null;
+  if (!secret) { status.textContent = 'กรอกรหัส ECU ตามรูปแบบที่ระบุ'; return; }
+  const bridge = window.parent !== window ? window.parent.HFRomConnection : null;
+  if (!bridge && !navigator.serial) { secret.fill(0); status.textContent = 'เบราว์เซอร์นี้ไม่รองรับ Web Serial'; return; }
+  controller = new AbortController();
+  const signal = controller.signal;
+  start.disabled = sizeInput.disabled = stock.disabled = library.disabled = match.disabled = true; bar.value = 0;
+  let port, reader, writer, pump, shared, reading = false, rx = [];
+  let phase = 'เปิดพอร์ต', adapter = 'Web Serial', received = null;
+  try {
+    stage(1);
+    if (!bridge) port = await navigator.serial.requestPort();
+    // Trial users may dump 32/48/56/64/96 KB. Larger sizes (128/256/384/1024 KB)
+    // are for paying customers — gate on a PAID license (no trial).
+    if (![32, 48, 56, 64, 96].includes(size)) {
+      phase = 'ตรวจสิทธิ์';
+      await loadStockAccess();
+      if (!window.HFAssets || !window.HFAssets.paidLicensed || !window.HFAssets.paidLicensed())
+        throw Error('ดูดรอมขนาดนี้ใช้ได้เฉพาะลูกค้าที่ซื้อสิทธิ์ใช้งานแล้ว (ช่วงทดลองใช้ได้ 32/48/56/64/96KB)');
+    }
+    phase = 'เตรียมไฟล์สต็อก';
+    let stockBytes;
+    if (stockName) {
+      await loadStockAccess();
+      if (!window.HFAssets.licensed()) throw Error('กรุณาเข้าสู่ระบบหน้าแรกด้วยบัญชีที่มีสิทธิ์ใช้ไฟล์สต็อก');
+      stockBytes = await window.HFAssets.bin(stockName);
+    } else if (source) {
+      stockBytes = new Uint8Array(await source.arrayBuffer());
+    }
+    if (size === 64 && stockBytes?.length !== 65536) throw Error('ไฟล์สต็อกต้องมีขนาด 65,536 ไบต์');
+    phase = 'รับพอร์ตจากหน้าแรก';
+    if (bridge) { shared = await bridge.acquire(); adapter = shared.deviceLabel(); }
+    else await port.open({baudRate:10400,dataBits:8,stopBits:1,parity:'none',flowControl:'none'});
+    stop.disabled = false; input.value = input.defaultValue;
+    if (!shared) {
+    reader = port.readable.getReader(); writer = port.writable.getWriter();
+    reading = true;
+    pump = (async()=>{try{while(reading){const item=await reader.read(); if(item.done)break; if(rx.length<1024)rx.push(...item.value);}}catch{controller.abort();}})();
+    }
+    const exchange = async (command, delay=74, complete) => {
+      signal.throwIfAborted(); rx = [];
+      if (shared) {
+        if (!shared.isOpen) throw Error('พอร์ต ECU ถูกตัดการเชื่อมต่อ');
+        shared.clearRx();
+        await shared.write(Uint8Array.from(command));
+      } else await writer.write(Uint8Array.from(command));
+      if (complete) {
+        const deadline = performance.now() + delay;
+        while (performance.now() < deadline) {
+          signal.throwIfAborted();
+          const bytes = shared ? shared.rx : rx;
+          if (complete(bytes)) break;
+          await sleep(Math.min(4, Math.max(0, deadline - performance.now())));
+        }
+      } else await sleep(delay);
+      signal.throwIfAborted();
+      const response = Uint8Array.from(shared ? shared.rx : rx);
+      received = response.length;
+      return response;
+    };
+    // echo on K-line may or may not be present depending on the adapter — strip
+    // it only when it is there (matches the main-page connector's stripEcho).
+    const stripEcho = (response, command) =>
+      (response.length >= command.length && command.every((b, i) => response[i] === b))
+        ? response.slice(command.length) : response;
+    const responds = (response, command) => {
+      const frame = stripEcho(response, command);
+      return frame.length >= 3 && frame.length === frame[1] && checksum(frame) === 0;
+    };
+    phase = 'รอปิดและเปิดกุญแจ';
+    await waitForIgnition(2, 'ปิดกุญแจไปตำแหน่ง OFF แล้วกดยืนยัน', 'ปิดกุญแจแล้ว', signal);
+    await waitForIgnition(3, 'เปิดกุญแจไปตำแหน่ง ON โดยไม่ต้องสตาร์ต แล้วกดยืนยัน', 'เปิดกุญแจแล้ว', signal);
+    stage(4);
+    phase = 'เริ่มสื่อสารกับ ECU';
+    status.textContent = 'กำลังเชื่อมต่อ ECU';
+    const setBreak = value => shared ? shared.setBreak(value) : port.setSignals({break:value});
+    await setBreak(false); await sleep(20);
+    await setBreak(true); await sleep(70);
+    await setBreak(false); await sleep(130);
+    await exchange([254,4,114,140]);
+    const handshake=[114,5,0,240,153];
+    // The init-reply format varies between ECU models, so accept it as long as
+    // the ECU actually answered (same lenient rule the main page uses). The
+    // security-access step below still validates strictly.
+    const initReply = await exchange(handshake,300);
+    const initFrame = stripEcho(initReply, handshake);
+    if (initFrame.length < 2) throw new Error('ECU ไม่ตอบคำสั่งเริ่มต้น');
+    phase = 'ยืนยันสิทธิ์ ECU';
+    for (let offset=0;offset<14;offset+=7) {
+      const request=[39,11,224,...secret.slice(offset,offset+7)];
+      request.push(checksum(request));
+      const reply=await exchange(request,300);
+      if (!responds(reply,request) || reply[request.length]===127 || reply[request.length+2]===127)
+        throw new Error('ECU ไม่ยืนยันสิทธิ์อ่าน ROM');
+      await sleep(150);
+    }
+    await exchange([130,130,16,6,0,230]);
+    stage(5);
+    phase = 'อ่านข้อมูล ROM';
+    const read = await readRom({size:size === 64 ? 32 : size,signal,exchange:async command=>{
+      const want = command[7] || 12;                 // bytes requested this frame
+      const expect = 14 + want;                       // 9 echo + 4 header + N + cs
+      const win = Math.max(74, 90 + want * 2);         // widen the wait for big blocks
+      const data=await exchange(command, win, bytes => bytes.length === expect &&
+        command.every((byte, i) => bytes[i] === byte) && checksum(bytes.slice(9)) === 0);
+      if(data.length===expect && checksum(data.slice(9))!==0)return new Uint8Array();
+      await sleep(15);
+      return data;
+    },log:m=>{status.textContent=m;},progress:(n,total)=>{bar.value=n/total;status.textContent='อ่าน '+n.toLocaleString()+' / '+total.toLocaleString()+' ไบต์';}});
+    result = stockBytes ? merge64(read, stockBytes) : read;
+    signal.throwIfAborted();
+    if (result.length !== size * 1024) throw Error('ขนาด ROM ไม่ครบตามที่เลือก');
+    bar.value = 1;
+    save.disabled = false;
+    downloadResult();
+    status.textContent = stockBytes ? 'สร้างไฟล์ 64 KB แล้ว (อ่านจาก ECU 32 KB + สต็อก 32 KB)' : 'อ่านครบ '+read.length.toLocaleString()+' ไบต์';
+    status.textContent += ' · เริ่มดาวน์โหลดแล้ว';
+  } catch(error) {
+    clearResult();
+    status.textContent = signal.aborted ? 'ยกเลิกหรือขาดการเชื่อมต่อ' :
+      phase + ' · ' + adapter + ' · ' + error.message +
+      (received === null ? '' : ' · คำตอบล่าสุด ' + received + ' ไบต์');
+  } finally {
+    secret.fill(0); reading=false;
+    if(reader){await reader.cancel().catch(()=>{});await pump;reader.releaseLock();}
+    if(writer)writer.releaseLock();
+    if(port)await port.close().catch(()=>{});
+    if (shared && !(await bridge.release())) status.textContent += ' · การเชื่อมต่อ ECU หลุด ให้กลับไปเชื่อมใหม่';
+    stage(0);
+    stop.disabled=true; start.disabled=sizeInput.disabled=stock.disabled=library.disabled=match.disabled=false;
+  }
+};
+if (window.parent !== window && window.parent.HFRomConnection) {
+  start.textContent = 'อ่าน ROM ผ่านพอร์ตที่เชื่อมอยู่';
+  document.querySelector('.side').hidden = true;
+  document.querySelector('.shell').style.display = 'block';
+  document.querySelector('.panel .muted').textContent = 'ใช้พอร์ต ECU เดียวกับหน้าแรก';
+  // Non-blocking reminder: the page is viewable even without a connection; the
+  // ECU only needs to be connected (at the main page) before starting a read.
+  try {
+    const pe = window.parent.HFEcu, pl = window.parent.HFLink;
+    const connected = pe && pe.getState && pe.getState().connected && pl && pl.isOpen;
+    if (!connected) document.getElementById('status').textContent = 'ยังไม่ได้เชื่อมต่อ ECU — เลือกขนาด/ดูรายละเอียดได้เลย แต่ต้องกลับไปเชื่อมต่อที่หน้าแรกก่อนกดอ่าน';
+  } catch {}
+}
+</script></html>

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "replace-with-verified-ecu-id",
+  "displayName": "Verified ECU Profile",
+  "manufacturer": "Honda",
+  "family": "Keihin-or-Shindengen",
+  "transport": "KLine",
+  "baudRate": 10400,
+  "verified": false,
+  "memoryRegions": [
+    {
+      "name": "Flash",
+      "startAddress": "0x000000",
+      "lengthBytes": 0,
+      "readSupported": false,
+      "writeSupported": false
+    }
+  ],
+  "protocolDefinition": "Not included. Populate only from verified documentation/captures.",
+  "safety": "Do not enable erase/write until commands, address ranges, checksums and recovery procedure are validated."
+}
